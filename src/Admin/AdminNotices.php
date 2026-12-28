@@ -50,6 +50,8 @@ class AdminNotices
      */
     public function render(): void
     {
+        $this->renderSyncPausedNotices();
+
         $failureCount = $this->rosterMetaTable->countByStatus(self::STATUS_HAS_FAILURES);
 
         if ($failureCount < 1) {
@@ -67,6 +69,48 @@ class AdminNotices
         echo '<div class="notice notice-warning is-dismissible">';
         echo '<p>' . $message . '</p>'; // $message is already escaped above.
         echo '</div>';
+    }
+
+    /**
+     * Render one warning per organization whose sync is paused because its
+     * bound roster config is unusable (WWID-3033, plan M7).
+     */
+    private function renderSyncPausedNotices(): void
+    {
+        $paused = get_transient(SyncService::PAUSED_TRANSIENT);
+
+        if (!is_array($paused) || $paused === []) {
+            return;
+        }
+
+        foreach ($paused as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+
+            $orgUuid = (string) ($entry['org_uuid'] ?? '');
+            $message = (string) ($entry['message'] ?? '');
+            $time = (int) ($entry['time'] ?? 0);
+
+            if ($orgUuid === '' || $message === '') {
+                continue;
+            }
+
+            // Stale entries expire even if the transient was renewed.
+            if ($time <= 0 || $time < time() - SyncService::PAUSED_TTL) {
+                continue;
+            }
+
+            printf(
+                '<div class="notice notice-warning"><p>%s</p></div>',
+                esc_html(sprintf(
+                    /* translators: 1: organization UUID, 2: pause reason. */
+                    __('Sync paused for organization %1$s: %2$s', 'wicket-aorm'),
+                    $orgUuid,
+                    $message,
+                )),
+            );
+        }
     }
 
     /**

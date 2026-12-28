@@ -126,6 +126,8 @@ class SyncJobRunner
 
         $records = $table->getPendingSyncRecords($uploadSessionId, $ids, $batchSize);
 
+        $paused = false;
+
         foreach ($records as $record) {
             $recordId = (int) $record['id'];
             $now      = current_time('mysql');
@@ -139,6 +141,20 @@ class SyncJobRunner
                 ]);
 
                 $logger->logSyncRecord($uploadSessionId, $orgUuid, $recordId, 'synced', '', $uploadedBy);
+            } catch (RosterSyncPausedException $e) {
+                // Paused org: mark this record failed and stop the batch so
+                // the pause notice and event fire once, not per record.
+                $errorDetails = substr($e->getMessage(), 0, 255);
+
+                $table->updateRecord($recordId, [
+                    'sync_status'   => 'failed',
+                    'error_details' => $errorDetails,
+                    'updated_at'    => $now,
+                ]);
+
+                $logger->logSyncRecord($uploadSessionId, $orgUuid, $recordId, 'failed', $errorDetails, $uploadedBy);
+                $paused = true;
+                break;
             } catch (\Throwable $e) {
                 $errorDetails = substr($e->getMessage(), 0, 255);
 
@@ -150,6 +166,12 @@ class SyncJobRunner
 
                 $logger->logSyncRecord($uploadSessionId, $orgUuid, $recordId, 'failed', $errorDetails, $uploadedBy);
             }
+        }
+
+        if ($paused) {
+            // Do not re-dispatch while paused: remaining rows stay pending
+            // until the config is fixed.
+            return;
         }
 
         // If we processed a full batch, there may be more records waiting.
