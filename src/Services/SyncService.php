@@ -320,14 +320,22 @@ class SyncService
             return;
         }
 
+        $payload = [
+            'org_uuid' => strtolower(trim((string) ($record['org_uuid'] ?? ''))),
+            'person_uuid' => $personUuid,
+            'action' => $action,
+            'config_id' => isset($settings['config_id']) ? (int) $settings['config_id'] : null,
+        ];
+
+        $membershipUuid = strtolower(trim((string) ($record['membership_uuid'] ?? '')));
+
+        if ($membershipUuid !== '') {
+            $payload['membership_uuid'] = $membershipUuid;
+        }
+
         // A listener failure must never fail a record after the MDP writes.
         try {
-            do_action('wicket/roster/notify', [
-                'org_uuid' => strtolower(trim((string) ($record['org_uuid'] ?? ''))),
-                'person_uuid' => $personUuid,
-                'action' => $action,
-                'config_id' => isset($settings['config_id']) ? (int) $settings['config_id'] : null,
-            ]);
+            do_action('wicket/roster/notify', $payload);
         } catch (\Throwable $e) {
             if (function_exists('Wicket') && class_exists('\\WicketWP\\Log')) {
                 \Wicket()->log()->warning('roster notify listener failed: ' . $e->getMessage(), ['source' => 'wicket-aorm']);
