@@ -550,8 +550,10 @@ class RosterListTable extends WP_List_Table
             return '<span class="description">' . esc_html__('Binding unavailable', 'wicket-aorm') . '</span>';
         }
 
-        $bound = $configId !== null && $configId > 0 ? ['config_id' => $configId, 'name' => ''] : null;
         $configs = $binding->publishedConfigs();
+        $bound = $configId !== null && $configId > 0
+            ? ['config_id' => $configId, 'name' => (string) ($configs[$configId] ?? '')]
+            : null;
 
         ob_start();
         $binding->renderRowControl($orgUuid, $bound, $configs);

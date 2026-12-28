@@ -59,6 +59,16 @@ final class SyncConfigResolver
      */
     public function resolve(string $orgUuid): array|WP_Error
     {
+        // A cron job can run before ACC's admin_init/rest_api_init migrator:
+        // make sure the bindings table exists so an unbound org is not paused
+        // by a missing table after an upgrade.
+        if (class_exists('\\WicketAcc\\RosterConfigs\\Migrator')) {
+            try {
+                (new \WicketAcc\RosterConfigs\Migrator())->run();
+            } catch (\Throwable) {
+                // Fall through: a real lookup failure still pauses below.
+            }
+        }
         $orgUuid = strtolower(trim($orgUuid));
 
         if ($orgUuid === '' || !$this->accSupportsForOrg()) {

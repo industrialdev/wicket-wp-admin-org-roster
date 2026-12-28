@@ -59,10 +59,10 @@ class MenuPage
      * AdminMenu class check is the real gate (an ACC build without the class
      * never tethers, whatever its version string says). The version check
      * guards against a stale fork carrying the class name; it tracks the ACC
-     * release line the handshake branch was cut from (1.14.5) and must be
+     * release line that ships the ACC AdminMenu (1.15.0) and must be
      * raised to the ACC release that ships AdminMenu before AORM releases.
      */
-    public const MIN_ACC_VERSION = '1.14.5';
+    public const MIN_ACC_VERSION = '1.15.0';
 
     /**
      * Whether the account-centre roster menu handshake holds, so AORM yields

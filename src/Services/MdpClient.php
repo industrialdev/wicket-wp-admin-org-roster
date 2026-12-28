@@ -898,7 +898,22 @@ class MdpClient
             return ['removed' => $removed, 'failed' => $failed];
         }
 
-        if ($this->isCascadeStrategyActive()) {
+        // Resolve the org's roster config (bound config or legacy option).
+        // A paused/unusable config refuses the removal instead of writing
+        // with the wrong strategy or roles.
+        $settings = (new SyncConfigResolver())->resolve($orgUuid);
+
+        if ($settings instanceof \WP_Error) {
+            return [
+                'removed' => [],
+                'failed'  => array_values($personUuids),
+                'paused'  => $settings->get_error_message(),
+            ];
+        }
+
+        $rosterType = (string) ($settings['roster_type'] ?? SyncService::ROSTER_TYPE_RELATIONSHIP);
+
+        if ($rosterType === 'relationship') {
             return $this->removeRosterMembersViaCascadeStrategy($orgUuid, $membershipUuid, $personUuids);
         }
 
@@ -913,7 +928,7 @@ class MdpClient
         $personMembershipMap = $this->fetchPersonMembershipIds($client, $membershipUuid, $personUuids);
 
         // Configured security roles to strip from the org (may be empty).
-        $securityRoles = $this->getConfiguredSecurityRoles();
+        $securityRoles = $this->getConfiguredSecurityRoles($settings);
 
         foreach ($personUuids as $personUuid) {
             $personMembershipId = $personMembershipMap[$personUuid] ?? null;
@@ -3322,9 +3337,9 @@ class MdpClient
      *
      * @return string[]
      */
-    private function getConfiguredSecurityRoles(): array
+    private function getConfiguredSecurityRoles(?array $settings = null): array
     {
-        $settings = (array) get_option('wicket_aorm_settings', []);
+        $settings ??= (array) get_option('wicket_aorm_settings', []);
         $roles    = $settings['security_roles'] ?? [];
 
         return array_values(array_filter(

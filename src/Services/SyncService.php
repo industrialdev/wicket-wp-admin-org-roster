@@ -279,7 +279,15 @@ class SyncService
         set_transient(self::PAUSED_TRANSIENT, $paused, self::PAUSED_TTL);
 
         if (function_exists('do_action')) {
-            do_action('wicket/roster/sync_paused', $orgUuid, $error);
+            try {
+                do_action('wicket/roster/sync_paused', $orgUuid, $error);
+            } catch (\Throwable $e) {
+                // A listener must never break the pause path: the runner
+                // stops the batch only when the exception is the pause type.
+                if (function_exists('Wicket') && class_exists('\\WicketWP\\Log')) {
+                    \Wicket()->log()->warning('roster sync_paused listener failed: ' . $e->getMessage(), ['source' => 'wicket-aorm']);
+                }
+            }
         }
     }
 
@@ -457,17 +465,24 @@ class SyncService
         $orgUuid           = (string) ($record['org_uuid'] ?? '');
 
         $connectionService = $this->connectionService ?? new \WicketORM\Services\ConnectionService();
+        $bound             = isset($this->settings()['config_id']) && (int) $this->settings()['config_id'] > 0;
         $relationshipType  = (string) ($this->settings()[self::SETTINGS_KEY_RELATIONSHIP_TYPE] ?? '');
-        $hadConnection     = $this->hasActiveRosterConnection($connectionService, $personUuid, $orgUuid, $relationshipType);
+        // Unbound legacy sync keeps the legacy MDP call pattern (no extra
+        // lookup); bound configs check the active connection first so
+        // member_added fires only when a connection is created.
+        $hadConnection     = $bound
+            ? $this->hasActiveRosterConnection($connectionService, $personUuid, $orgUuid, $relationshipType)
+            : false;
         $connectionResult  = $connectionService->ensurePersonConnection($personUuid, $orgUuid, $this->buildRelationshipConnectionOverrides());
+
+        // Notify before roles: a role write failure on retry must not lose it.
+        if (!is_wp_error($connectionResult) && !$hadConnection) {
+            $this->notifyMemberAction($record, $personUuid, 'member_added');
+        }
 
         // ── AORM-9.7: apply user role + config security roles ─────────────
 
         $this->ensureUserAndSecurityRoles($personUuid, $orgUuid);
-
-        if (!is_wp_error($connectionResult) && !$hadConnection) {
-            $this->notifyMemberAction($record, $personUuid, 'member_added');
-        }
 
         return $personUuid;
     }
@@ -743,17 +758,26 @@ class SyncService
         // ── AORM-9.18: create membership assignment to the roster org ─────
 
         $membershipUuid = (string) ($record['membership_uuid'] ?? '');
-        $created        = $this->ensureActiveMembershipAssignment($personUuid, $membershipUuid);
+        $bound          = isset($this->settings()['config_id']) && (int) $this->settings()['config_id'] > 0;
+
+        if ($bound) {
+            $created = $this->ensureActiveMembershipAssignment($personUuid, $membershipUuid);
+        } else {
+            // Legacy unbound path: create the assignment exactly as before.
+            $mdpClient = $this->mdpClient ?? new MdpClient();
+            $mdpClient->createPersonMembershipAssignment($personUuid, $membershipUuid);
+            $created = true;
+        }
+
+        if ($created) {
+            $this->notifyMemberAction($record, $personUuid, 'member_added');
+        }
 
         // ── AORM-9.19: apply user role + config security roles ────────────
 
         $orgUuid = (string) ($record['org_uuid'] ?? '');
 
         $this->ensureUserAndSecurityRoles($personUuid, $orgUuid);
-
-        if ($created) {
-            $this->notifyMemberAction($record, $personUuid, 'member_added');
-        }
 
         return $personUuid;
     }
@@ -1483,7 +1507,12 @@ class SyncService
         }
 
         foreach ($existing as $connection) {
-            $type = is_array($connection) ? (string) ($connection['type'] ?? $connection['connection_type'] ?? '') : '';
+            if (!is_array($connection)) {
+                continue;
+            }
+
+            // JSON:API connection rows carry the type under attributes.type.
+            $type = (string) ($connection['attributes']['type'] ?? $connection['type'] ?? $connection['connection_type'] ?? '');
 
             if ($type === '' || $type === $relationshipType) {
                 return true;

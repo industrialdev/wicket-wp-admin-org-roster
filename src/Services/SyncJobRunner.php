@@ -170,7 +170,20 @@ class SyncJobRunner
 
         if ($paused) {
             // Do not re-dispatch while paused: remaining rows stay pending
-            // until the config is fixed.
+            // until the config is fixed. Close this run with a completion log
+            // so the roster leaves 'syncing' (has_failures) and the UI can
+            // exit the progress spinner and allow new uploads.
+            $progress = $table->getSyncProgress($uploadSessionId, $ids);
+
+            $logger->logSyncComplete(
+                $uploadSessionId,
+                $orgUuid,
+                $membershipUuid,
+                $uploadedBy,
+                $progress['synced'],
+                $progress['failed'],
+            );
+
             return;
         }
 
