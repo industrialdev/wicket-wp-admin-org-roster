@@ -231,3 +231,10 @@ create tags by hand. The bump level comes from a marker in the PR title
 `#major`, or `#norelease` (no release; use for docs/tooling-only merges).
 Conventional commit prefixes (`feat:`, `fix:`, `docs:`, ...) drive changelog
 grouping; a `!` (e.g. `feat!:`) flags a BREAKING change.
+
+
+## Roster Manager (WWID-3033) notes
+
+- Menu tether: `MenuPage::tetherActive()` parents AORM screens under the ACC Roster Management menu when ACC ships `WicketAcc\RosterConfigs\AdminMenu` and `WICKET_ACC_VERSION >= 1.15.0`. Slugs stay `wicket-aorm*`.
+- Settings page: keeps the legacy roster/behaviour fields (roster type, roles, relationship, contact types, merge rules, batch size, cleanup TTL) as the fallback for unbound organizations, plus the Member Uploads toggles. Bound organizations read their account-centre roster config through `SyncConfigResolver`; unbound organizations keep the legacy `wicket_aorm_settings` option unchanged.
+- Sync: `SyncConfigResolver::resolve($orgUuid)` returns resolved per-org settings or `WP_Error('roster_config_paused')`. A paused org throws `RosterSyncPausedException`: the runner marks the current record failed, stops the batch, closes the run with a completion log (roster becomes `has_failures`), and does not re-dispatch. `SyncService` fires `wicket/roster/notify` only on real creations or removals. `phone_match_type`, `sync_batch_size`, and `cleanup_ttl_days` still read the global legacy option.

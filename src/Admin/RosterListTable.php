@@ -6,6 +6,7 @@ namespace WicketAORM\Admin;
 
 use WicketAORM\Database\RosterMetaTable;
 use WicketAORM\Services\MdpClient;
+use WP_Error;
 use WP_List_Table;
 
 /**
@@ -26,6 +27,8 @@ use WP_List_Table;
  *                        the sortable + default-sort behavior
  *   roster_status     — Roster Status (from wp_wicket_aorm_roster_meta); local-only data,
  *                        display-only (not sortable) — use the Roster Status filter instead
+ *   roster_config     — Roster Config: per-org binding control (ACC ConfigService; M3 T3),
+ *                        display-only (not sortable)
  *   last_updated      — Roster Last Saved date + user email (from wp_wicket_aorm_roster_meta);
  *                        local-only data, display-only (not sortable) since the MDP API has
  *                        no knowledge of it and can't sort/paginate by it server-side
@@ -147,14 +150,18 @@ class RosterListTable extends WP_List_Table
      * @param MdpClient|null        $mdpClient        Injected MDP client; defaults to new MdpClient().
      * @param RosterMetaTable|null  $rosterMetaTable  Injected meta table; defaults to new RosterMetaTable().
      */
+    private ?RosterBinding $rosterBinding;
+
     public function __construct(
         array $args = [],
         ?MdpClient $mdpClient = null,
         ?RosterMetaTable $rosterMetaTable = null,
+        ?RosterBinding $rosterBinding = null,
     ) {
         parent::__construct($args);
         $this->mdpClient       = $mdpClient ?? new MdpClient();
         $this->rosterMetaTable = $rosterMetaTable ?? new RosterMetaTable();
+        $this->rosterBinding   = $rosterBinding ?? new RosterBinding();
     }
 
     /**
@@ -175,6 +182,7 @@ class RosterListTable extends WP_List_Table
             'created'           => __('Created', 'wicket-aorm'),
             'mdp_updated_at'    => __('Updated At', 'wicket-aorm'),
             'roster_status'     => __('Roster Status', 'wicket-aorm'),
+            'roster_config'     => __('Roster Config', 'wicket-aorm'),
             'last_updated'      => __('Roster Last Saved', 'wicket-aorm'),
             'mdp_link'          => __('MDP', 'wicket-aorm'),
         ];
@@ -183,7 +191,7 @@ class RosterListTable extends WP_List_Table
     /**
      * Declare which columns are sortable and which direction is the default.
      *
-     * 5 of the 9 columns are sortable. The default sort is Updated At
+     * 5 of the 10 columns are sortable. The default sort is Updated At
      * descending (newest first), indicated by passing true as the second
      * element. Membership Status sorts by the MDP `status` attribute only —
      * the derived "Grace Period" label (in_grace) is not a separate sort
@@ -513,6 +521,58 @@ class RosterListTable extends WP_List_Table
         }
 
         return ucwords(str_replace(['_', '-'], ' ', $status));
+    }
+
+    /**
+     * Roster Config column: per-org binding control written through
+     * account-centre ConfigService (WWID-3033, plan M3 T3).
+     *
+     * @param array<string, mixed> $item
+     */
+    protected function column_roster_config($item): string
+    {
+        $orgUuid = strtolower(trim((string) ($item['org_uuid'] ?? '')));
+
+        if ($orgUuid === '') {
+            return '<span class="description" aria-label="' . esc_attr__('No organization', 'wicket-aorm') . '">—</span>';
+        }
+
+        $binding = $this->rosterBinding ?? new RosterBinding();
+
+        if (! RosterBinding::accAvailable()) {
+            return '<span class="description">' . esc_html__('Requires updated Account Centre', 'wicket-aorm') . '</span>';
+        }
+
+        $configId = $binding->bindingConfigIdForOrg($orgUuid);
+
+        if ($configId instanceof WP_Error) {
+            // Fail closed: never render "None" when the lookup itself failed.
+            return '<span class="description">' . esc_html__('Binding unavailable', 'wicket-aorm') . '</span>';
+        }
+
+        $configs = $binding->publishedConfigs();
+        $boundName = '';
+
+        foreach ($configs as $config) {
+            if ((int) ($config['id'] ?? 0) === (int) $configId) {
+                $boundName = (string) ($config['name'] ?? '');
+                break;
+            }
+        }
+
+        if ($boundName === '' && $configId !== null && $configId > 0) {
+            $boundRow = $binding->bindingForOrg($orgUuid);
+            $boundName = is_array($boundRow) ? (string) ($boundRow['name'] ?? '') : '';
+        }
+
+        $bound = $configId !== null && $configId > 0
+            ? ['config_id' => $configId, 'name' => $boundName]
+            : null;
+
+        ob_start();
+        $binding->renderRowControl($orgUuid, $bound, $configs);
+
+        return (string) ob_get_clean();
     }
 
     /**

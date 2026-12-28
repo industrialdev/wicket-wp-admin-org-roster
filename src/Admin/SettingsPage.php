@@ -38,6 +38,45 @@ use WicketAORM\Services\SyncJobRunner;
  */
 class SettingsPage
 {
+    /** Section — Member uploads (shared options). */
+    public const SECTION_MEMBER_UPLOADS = 'aorm_section_member_uploads';
+
+    /** Field ID for the individual-add upload toggle. */
+    public const FIELD_MEMBER_UPLOAD_INDIVIDUAL = 'aorm_field_member_upload_individual';
+
+    /** Field ID for the bulk CSV upload toggle. */
+    public const FIELD_MEMBER_UPLOAD_BULK_CSV = 'aorm_field_member_upload_bulk_csv';
+
+    /** Settings key: show the Add Individual path on the roster upload tab. */
+    public const KEY_MEMBER_UPLOAD_INDIVIDUAL = 'member_upload_individual';
+
+    /** Settings key: show the Bulk Upload path on the roster upload tab. */
+    public const KEY_MEMBER_UPLOAD_BULK_CSV = 'member_upload_bulk_csv';
+
+    /**
+     * Whether the Add Individual upload path is enabled (default true).
+     */
+    public static function memberUploadIndividualEnabled(): bool
+    {
+        $options = (array) get_option(self::OPTION_NAME, []);
+
+        return array_key_exists(self::KEY_MEMBER_UPLOAD_INDIVIDUAL, $options)
+            ? (bool) $options[self::KEY_MEMBER_UPLOAD_INDIVIDUAL]
+            : true;
+    }
+
+    /**
+     * Whether the Bulk Upload path is enabled (default true).
+     */
+    public static function memberUploadBulkCsvEnabled(): bool
+    {
+        $options = (array) get_option(self::OPTION_NAME, []);
+
+        return array_key_exists(self::KEY_MEMBER_UPLOAD_BULK_CSV, $options)
+            ? (bool) $options[self::KEY_MEMBER_UPLOAD_BULK_CSV]
+            : true;
+    }
+
     /** Option group used in settings_fields() and register_setting(). */
     public const OPTION_GROUP = 'wicket_aorm_settings_group';
 
@@ -423,6 +462,30 @@ class SettingsPage
                 ],
             );
         }
+        // ── Member Uploads (shared options, Roster Manager M3) ────────────
+        add_settings_section(
+            self::SECTION_MEMBER_UPLOADS,
+            __('Member Uploads', 'wicket-aorm'),
+            [$this, 'renderMemberUploadsSectionDescription'],
+            self::PAGE_SLUG,
+        );
+
+        add_settings_field(
+            self::FIELD_MEMBER_UPLOAD_INDIVIDUAL,
+            __('Add Individual', 'wicket-aorm'),
+            [$this, 'renderMemberUploadIndividualField'],
+            self::PAGE_SLUG,
+            self::SECTION_MEMBER_UPLOADS,
+        );
+
+        add_settings_field(
+            self::FIELD_MEMBER_UPLOAD_BULK_CSV,
+            __('Bulk Upload', 'wicket-aorm'),
+            [$this, 'renderMemberUploadBulkCsvField'],
+            self::PAGE_SLUG,
+            self::SECTION_MEMBER_UPLOADS,
+        );
+
     }
 
     // -------------------------------------------------------------------------
@@ -1151,6 +1214,54 @@ class SettingsPage
     // Sanitization
     // -------------------------------------------------------------------------
 
+    public function renderMemberUploadsSectionDescription(): void
+    {
+        echo '<p class="description">';
+        echo esc_html__(
+            'Choose which upload paths the roster upload tab offers. Roster behaviour settings now live on each account-centre roster configuration.',
+            'wicket-aorm',
+        );
+        echo '</p>';
+    }
+
+    public function renderMemberUploadIndividualField(): void
+    {
+        $this->renderToggleField(
+            self::FIELD_MEMBER_UPLOAD_INDIVIDUAL,
+            self::KEY_MEMBER_UPLOAD_INDIVIDUAL,
+            self::memberUploadIndividualEnabled(),
+            __('Let admins add a single member from the roster upload tab.', 'wicket-aorm'),
+        );
+    }
+
+    public function renderMemberUploadBulkCsvField(): void
+    {
+        $this->renderToggleField(
+            self::FIELD_MEMBER_UPLOAD_BULK_CSV,
+            self::KEY_MEMBER_UPLOAD_BULK_CSV,
+            self::memberUploadBulkCsvEnabled(),
+            __('Let admins upload a CSV file from the roster upload tab.', 'wicket-aorm'),
+        );
+    }
+
+    private function renderToggleField(string $fieldId, string $key, bool $checked, string $help): void
+    {
+        printf(
+            '<input type="hidden" name="%1$s[%2$s]" value="0" /><label><input type="checkbox" id="%3$s" name="%1$s[%2$s]" value="1" %4$s /> %5$s</label><p class="description">%6$s</p>',
+            esc_attr(self::OPTION_NAME),
+            esc_attr($key),
+            esc_attr($fieldId),
+            checked($checked, true, false),
+            esc_html__('Enabled', 'wicket-aorm'),
+            esc_html($help),
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Sanitization
+    // -------------------------------------------------------------------------
+
+
     /**
      * Sanitize the raw settings array submitted via the WP Settings form.
      *
@@ -1169,6 +1280,13 @@ class SettingsPage
         $raw  = is_array($raw) ? $raw : [];
         $prev = (array) get_option(self::OPTION_NAME, []);
         $out  = [];
+
+        // ── member upload toggles (shared options) ────────────────────────
+        foreach ([self::KEY_MEMBER_UPLOAD_INDIVIDUAL, self::KEY_MEMBER_UPLOAD_BULK_CSV] as $toggle) {
+            $out[$toggle] = array_key_exists($toggle, $raw)
+                ? filter_var($raw[$toggle], FILTER_VALIDATE_BOOLEAN)
+                : (bool) ($prev[$toggle] ?? true);
+        }
 
         // ── roster_type ───────────────────────────────────────────────────
         if (array_key_exists('roster_type', $raw)) {
@@ -1280,6 +1398,29 @@ class SettingsPage
             $raw[MergeRules::SETTINGS_KEY] ?? null,
             $prev[MergeRules::SETTINGS_KEY] ?? [],
         );
+
+
+        // Legacy roster keys appear only when posted or already stored. The
+        // Settings form renders the legacy fields, so saving it persists the
+        // posted legacy values (unbound-org defaults); a programmatic call
+        // that posts only the upload toggles never fabricates them.
+        foreach ([
+            'roster_type',
+            'base_member_role',
+            'relationship_type',
+            'protected_relationship_types',
+            'email_address_type',
+            'phone_number_type',
+            'phone_match_type',
+            'security_roles',
+            'sync_batch_size',
+            'cleanup_ttl_days',
+            'merge_rules',
+        ] as $legacyKey) {
+            if (! array_key_exists($legacyKey, $raw) && ! array_key_exists($legacyKey, $prev)) {
+                unset($out[$legacyKey]);
+            }
+        }
 
         return $out;
     }

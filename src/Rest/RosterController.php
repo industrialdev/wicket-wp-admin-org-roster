@@ -367,6 +367,18 @@ class RosterController extends RestController
         $client = $this->mdpClient ?? new MdpClient();
         $result = $client->removeRosterMembers($orgUuid, $membershipUuid, $personUuids);
 
+        if (!empty($result['paused'])) {
+            return new \WP_REST_Response(
+                [
+                    'message' => (string) $result['paused'],
+                    'paused'  => true,
+                    'removed' => [],
+                    'failed'  => $result['failed'] ?? [],
+                ],
+                409,
+            );
+        }
+
         // ── Audit log + roster_meta update (AORM-4.15) ───────────────────
         $removedCount = count($result['removed']);
         $failedCount  = count($result['failed']);

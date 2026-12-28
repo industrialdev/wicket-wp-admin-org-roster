@@ -101,7 +101,9 @@ class SyncStatusController extends RestController
         $table     = $this->stagedRecordsTable ?? new StagedRecordsTable();
 
         // Return 404 when the session does not exist.
-        if ($table->getSessionContext($sessionId) === null) {
+        $context = $table->getSessionContext($sessionId);
+
+        if ($context === null) {
             return new \WP_REST_Response(
                 ['message' => 'Upload session not found.'],
                 404,
@@ -126,8 +128,18 @@ class SyncStatusController extends RestController
             ? (int) round(($settled / $total) * 100)
             : 100;
 
-        // Sync is complete when nothing is pending (all rows have settled).
-        $isComplete = $pending === 0;
+        // A paused sync stops the batch with rows still pending. The roster
+        // status is no longer 'syncing' (the runner closed the run), so treat
+        // the run as stopped and expose is_paused instead of spinning forever.
+        $orgUuid        = (string) ($context['org_uuid'] ?? '');
+        $membershipUuid = (string) ($context['membership_uuid'] ?? '');
+        $rosterStatus   = $orgUuid !== '' && $membershipUuid !== ''
+            ? $table->getRosterSyncStatus($orgUuid, $membershipUuid)
+            : null;
+        $isPaused = $pending > 0 && $failed > 0 && $rosterStatus !== null && $rosterStatus !== 'syncing';
+
+        // Sync is complete when nothing is pending, or the run paused.
+        $isComplete = $pending === 0 || $isPaused;
 
         // Multi-visit sessions: how much of the whole session (not just this
         // batch) still needs review or a sync. The results screen shows
@@ -145,6 +157,7 @@ class SyncStatusController extends RestController
                 'pending'        => $pending,
                 'percentage'     => $percentage,
                 'is_complete'    => $isComplete,
+                'is_paused'      => $isPaused,
                 'failed_records' => $progress['failed_records'],
                 'remaining'      => $remaining,
             ],

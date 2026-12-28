@@ -17,6 +17,10 @@ import { __ } from '@wordpress/i18n';
 import { Button } from '@wordpress/components';
 
 export default function WizardLanding( { goToStep } ) {
+	const uploads = window.aormContext?.memberUploads;
+	const showIndividual = uploads?.individual !== false;
+	const showBulk = uploads?.bulkCsv !== false;
+
 	return (
 		<div className="aorm-wizard-landing">
 			<h2 className="aorm-wizard-landing__title">
@@ -30,7 +34,16 @@ export default function WizardLanding( { goToStep } ) {
 			</p>
 
 			<div className="aorm-wizard-landing__paths">
+				{ ! showIndividual && ! showBulk && (
+					<p className="aorm-wizard-landing__disabled">
+						{ __(
+							'Member uploads are disabled in the Roster Settings.',
+							'wicket-aorm'
+						) }
+					</p>
+				) }
 				{ /* --- Individual add path (AORM-5) --- */ }
+				{ showIndividual && (
 				<div className="aorm-wizard-landing__path">
 					<h3 className="aorm-wizard-landing__path-title">
 						{ __( 'Add Individual', 'wicket-aorm' ) }
@@ -48,8 +61,10 @@ export default function WizardLanding( { goToStep } ) {
 						{ __( 'Add Individual', 'wicket-aorm' ) }
 					</Button>
 				</div>
+				) }
 
 				{ /* --- Bulk upload path (AORM-6 – 9) --- */ }
+				{ showBulk && (
 				<div className="aorm-wizard-landing__path aorm-wizard-landing__path--bulk">
 					<h3 className="aorm-wizard-landing__path-title">
 						{ __( 'Bulk Upload', 'wicket-aorm' ) }
@@ -80,6 +95,7 @@ export default function WizardLanding( { goToStep } ) {
 						) }
 					</div>
 				</div>
+				) }
 			</div>
 		</div>
 	);

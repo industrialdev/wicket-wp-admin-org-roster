@@ -868,7 +868,7 @@ class MdpClient
      * caller can return a partial-success response to the React client.
      *
      * Under the site's Cascade roster-management strategy (see
-     * isCascadeStrategyActive()), removal is instead delegated entirely to
+     * the resolved roster type), removal is instead delegated entirely to
      * removeRosterMembersViaCascadeStrategy() — adding a member under cascade
      * only ever creates a person-to-org connection (the MDP derives the
      * resulting membership from it; see
@@ -898,8 +898,23 @@ class MdpClient
             return ['removed' => $removed, 'failed' => $failed];
         }
 
-        if ($this->isCascadeStrategyActive()) {
-            return $this->removeRosterMembersViaCascadeStrategy($orgUuid, $membershipUuid, $personUuids);
+        // Resolve the org's roster config (bound config or legacy option).
+        // A paused/unusable config refuses the removal instead of writing
+        // with the wrong strategy or roles.
+        $settings = (new SyncConfigResolver())->resolve($orgUuid);
+
+        if ($settings instanceof \WP_Error) {
+            return [
+                'removed' => [],
+                'failed'  => array_values($personUuids),
+                'paused'  => $settings->get_error_message(),
+            ];
+        }
+
+        $rosterType = (string) ($settings['roster_type'] ?? SyncService::ROSTER_TYPE_RELATIONSHIP);
+
+        if ($rosterType === 'relationship') {
+            return $this->removeRosterMembersViaCascadeStrategy($orgUuid, $membershipUuid, $personUuids, $settings);
         }
 
         $client = wicket_api_client();
@@ -913,7 +928,7 @@ class MdpClient
         $personMembershipMap = $this->fetchPersonMembershipIds($client, $membershipUuid, $personUuids);
 
         // Configured security roles to strip from the org (may be empty).
-        $securityRoles = $this->getConfiguredSecurityRoles();
+        $securityRoles = $this->getConfiguredSecurityRoles($settings);
 
         foreach ($personUuids as $personUuid) {
             $personMembershipId = $personMembershipMap[$personUuid] ?? null;
@@ -959,16 +974,36 @@ class MdpClient
      *   failed:  list<string>,
      * }
      */
-    private function removeRosterMembersViaCascadeStrategy(string $orgUuid, string $membershipUuid, array $personUuids): array
+    private function removeRosterMembersViaCascadeStrategy(string $orgUuid, string $membershipUuid, array $personUuids, array $settings = []): array
     {
         $removed         = [];
         $failed          = [];
         $cascadeStrategy = new \WicketORM\Services\Strategies\CascadeStrategy();
+        $context         = ['membership_uuid' => $membershipUuid];
+
+        // Bound configs use the org-scoped strategy so protected relationship
+        // types, base role, and strategy come from the bound config, not the
+        // global static config.
+        if (!empty($settings['config_id']) && class_exists('\\WicketAcc\\RosterConfigs\\ConfigService')) {
+            try {
+                $scoped = (new \WicketAcc\RosterConfigs\ConfigService())->forOrg($orgUuid);
+
+                if (is_object($scoped) && method_exists($scoped, 'strategy')) {
+                    $cascadeStrategy = $scoped->strategy();
+                }
+            } catch (\Throwable $e) {
+                if (function_exists('Wicket') && class_exists('\\WicketWP\\Log')) {
+                    \Wicket()->log()->warning('scoped cascade strategy failed: ' . $e->getMessage(), ['source' => 'wicket-aorm']);
+                }
+            }
+        }
+
+        if (!empty($settings['protected_relationship_types']) && is_array($settings['protected_relationship_types'])) {
+            $context['protected_relationship_types'] = array_values(array_map('strval', $settings['protected_relationship_types']));
+        }
 
         foreach ($personUuids as $personUuid) {
-            $result = $cascadeStrategy->removeMember($orgUuid, $personUuid, [
-                'membership_uuid' => $membershipUuid,
-            ]);
+            $result = $cascadeStrategy->removeMember($orgUuid, $personUuid, $context);
 
             if (is_wp_error($result)) {
                 $failed[] = $personUuid;
@@ -980,32 +1015,6 @@ class MdpClient
         }
 
         return ['removed' => $removed, 'failed' => $failed];
-    }
-
-    /**
-     * Whether removal should behave like the ORM's "cascade" membership
-     * strategy — i.e. a person's membership is derived from a person-to-org
-     * connection rather than managed as its own record.
-     *
-     * Sourced from AORM's own wicket_aorm_settings[roster_type] setting rather
-     * than the wicket-wp-account-centre plugin's OrgManConfig: the two settings
-     * describe the same distinction (relationship-derived membership vs. a
-     * directly-managed membership assignment), and AORM already has its own
-     * roster_type setting driving this exact fork in SyncService::syncRecord().
-     * Mirrors AdminNotices::renderCascadeStrategyNotice()'s detection — true
-     * (cascade-like) when roster_type is SyncService::ROSTER_TYPE_RELATIONSHIP
-     * or absent (the default falls back to ROSTER_TYPE_RELATIONSHIP); false
-     * otherwise. Comparing by equality to ROSTER_TYPE_RELATIONSHIP rather than
-     * by inequality to ROSTER_TYPE_DIRECT_ASSIGNMENT is equivalent in practice
-     * — SettingsPage::sanitize() only ever persists one of the two valid
-     * roster_type values — and reads more directly.
-     */
-    private function isCascadeStrategyActive(): bool
-    {
-        $settings   = (array) get_option(SyncService::SETTINGS_OPTION, []);
-        $rosterType = (string) ($settings['roster_type'] ?? SyncService::ROSTER_TYPE_RELATIONSHIP);
-
-        return $rosterType === SyncService::ROSTER_TYPE_RELATIONSHIP;
     }
 
     /**
@@ -3322,9 +3331,9 @@ class MdpClient
      *
      * @return string[]
      */
-    private function getConfiguredSecurityRoles(): array
+    private function getConfiguredSecurityRoles(?array $settings = null): array
     {
-        $settings = (array) get_option('wicket_aorm_settings', []);
+        $settings ??= (array) get_option('wicket_aorm_settings', []);
         $roles    = $settings['security_roles'] ?? [];
 
         return array_values(array_filter(
