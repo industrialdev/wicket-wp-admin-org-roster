@@ -32,8 +32,12 @@ final class Main
      */
     private function registerHooks(): void
     {
-        // Admin menu pages.
-        add_action('admin_menu', [$this, 'registerAdminMenus']);
+        // Admin menu pages. Explicit priority so the ACC tether handshake
+        // (AdminMenu::MENU_PRIORITY = 9) has already registered its menu.
+        add_action('admin_menu', [$this, 'registerAdminMenus'], Admin\MenuPage::MENU_PRIORITY);
+
+        // Per-org roster config binding handler (WWID-3033, plan M3 T3).
+        (new Admin\RosterBinding())->register();
 
         // AORM-11.2: Register AORM settings via the WordPress Settings API.
         add_action('admin_init', [$this, 'registerSettings']);

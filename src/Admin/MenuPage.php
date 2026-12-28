@@ -38,42 +38,123 @@ class MenuPage
     /** Required capability for all AORM pages. */
     private const CAPABILITY = 'manage_options';
 
-    /** Menu position in the admin sidebar. */
+    /** Menu position in the admin sidebar (used only while untethered). */
     private const MENU_POSITION = 30;
 
     /**
+     * Top-level menu slug registered by account-centre's roster menu. AORM
+     * tethers its submenus under this slug when the handshake holds.
+     */
+    public const ACC_MENU_SLUG = 'wicket-acc-roster-management';
+
+    /**
+     * Explicit admin_menu priority. Account-centre registers its menu at
+     * AdminMenu::MENU_PRIORITY (9); AORM registers later so the tether sees
+     * the ACC menu already in place.
+     */
+    public const MENU_PRIORITY = 12;
+
+    /**
+     * Minimum account-centre version for the roster menu handshake. The
+     * AdminMenu class check is the real gate (an ACC build without the class
+     * never tethers, whatever its version string says). The version check
+     * guards against a stale fork carrying the class name; it tracks the ACC
+     * release line the handshake branch was cut from (1.14.5) and must be
+     * raised to the ACC release that ships AdminMenu before AORM releases.
+     */
+    public const MIN_ACC_VERSION = '1.14.5';
+
+    /**
+     * Whether the account-centre roster menu handshake holds, so AORM yields
+     * its top-level slot and tethers its screens as submenus.
+     *
+     * The gate is the explicit ACC registration priority (ACC must register
+     * before AORM), the ACC version check, and the AdminMenu handshake class.
+     * When any part is missing (ACC old, ACC deactivated, ACC fork), AORM
+     * keeps its own top-level menu so every skew state stays safe.
+     */
+    public static function tetherActive(): bool
+    {
+        $class = '\\WicketAcc\\RosterConfigs\\AdminMenu';
+
+        if (! class_exists($class) || ! method_exists($class, 'is_active') || ! $class::is_active()) {
+            return false;
+        }
+
+        if (! defined('WICKET_ACC_VERSION') || version_compare((string) WICKET_ACC_VERSION, self::MIN_ACC_VERSION, '<')) {
+            return false;
+        }
+
+        if (! defined($class . '::MENU_SLUG') || $class::MENU_SLUG !== self::ACC_MENU_SLUG) {
+            return false;
+        }
+
+        if (! defined($class . '::MENU_PRIORITY') || (int) $class::MENU_PRIORITY >= self::MENU_PRIORITY) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Register the top-level menu and its subpages.
+     *
+     * When the account-centre handshake holds, the top-level slot is skipped
+     * and every AORM page becomes a submenu of the ACC menu. Slugs stay the
+     * same, so admin.php?page=wicket-aorm* bookmarks keep working.
      */
     public function register(): void
     {
-        // Top-level menu — renders the org memberships list (WP_List_Table).
-        // Capture the hook suffix so we can register the Screen Options entry
-        // only when this specific page is loading (AORM-3.7).
-        $this->rosterListHook = add_menu_page(
-            __('Roster Management', 'wicket-aorm'),
-            __('Roster Management', 'wicket-aorm'),
-            self::CAPABILITY,
-            self::MENU_SLUG,
-            [$this, 'renderOrgRostersPage'],
-            'dashicons-groups',
-            self::MENU_POSITION,
-        );
+        $parentSlug = self::tetherActive() ? self::ACC_MENU_SLUG : self::MENU_SLUG;
 
-        add_action('load-' . $this->rosterListHook, [$this, 'registerScreenOptions']);
+        if ($parentSlug === self::MENU_SLUG) {
+            // Untethered: own top-level menu. Capture the hook suffix so we
+            // can register the Screen Options entry only for this page
+            // (AORM-3.7).
+            $this->rosterListHook = add_menu_page(
+                __('Roster Management', 'wicket-aorm'),
+                __('Roster Management', 'wicket-aorm'),
+                self::CAPABILITY,
+                self::MENU_SLUG,
+                [$this, 'renderOrgRostersPage'],
+                'dashicons-groups',
+                self::MENU_POSITION,
+            );
 
-        // Organization Rosters — replaces the auto-generated duplicate top-level link.
-        add_submenu_page(
-            self::MENU_SLUG,
-            __('Organization Rosters', 'wicket-aorm'),
-            __('Organization Rosters', 'wicket-aorm'),
-            self::CAPABILITY,
-            self::MENU_SLUG,
-            [$this, 'renderOrgRostersPage'],
-        );
+            add_action('load-' . $this->rosterListHook, [$this, 'registerScreenOptions']);
+
+            // Organization Rosters — replaces the auto-generated duplicate top-level link.
+            add_submenu_page(
+                $parentSlug,
+                __('Organization Rosters', 'wicket-aorm'),
+                __('Organization Rosters', 'wicket-aorm'),
+                self::CAPABILITY,
+                self::MENU_SLUG,
+                [$this, 'renderOrgRostersPage'],
+            );
+        } else {
+            // Tethered: Organization Rosters is the first submenu of the ACC
+            // menu; its hook suffix still drives the Screen Options entry.
+            // add_submenu_page() returns false for users without the
+            // capability, so only hook load-* when a string came back.
+            $hook = add_submenu_page(
+                $parentSlug,
+                __('Organization Rosters', 'wicket-aorm'),
+                __('Organization Rosters', 'wicket-aorm'),
+                self::CAPABILITY,
+                self::MENU_SLUG,
+                [$this, 'renderOrgRostersPage'],
+            );
+
+            if (is_string($hook) && $hook !== '') {
+                $this->rosterListHook = $hook;
+                add_action('load-' . $hook, [$this, 'registerScreenOptions']);
+            }
+        }
 
         // Roster detail — hidden from the sidebar menu (accessed via list-table row links).
         add_submenu_page(
-            self::MENU_SLUG,
+            $parentSlug,
             __('Roster Detail', 'wicket-aorm'),
             __('Roster Detail', 'wicket-aorm'),
             self::CAPABILITY,
@@ -83,7 +164,7 @@ class MenuPage
 
         // Group Rosters.
         add_submenu_page(
-            self::MENU_SLUG,
+            $parentSlug,
             __('Group Rosters', 'wicket-aorm'),
             __('Group Rosters', 'wicket-aorm'),
             self::CAPABILITY,
@@ -93,7 +174,7 @@ class MenuPage
 
         // Settings (debug toggle, etc.).
         add_submenu_page(
-            self::MENU_SLUG,
+            $parentSlug,
             __('Roster Settings', 'wicket-aorm'),
             __('Settings', 'wicket-aorm'),
             self::CAPABILITY,
@@ -105,7 +186,7 @@ class MenuPage
         // Registered after Settings (appended, not inserted) so existing
         // index-based submenu assertions elsewhere are unaffected.
         add_submenu_page(
-            self::MENU_SLUG,
+            $parentSlug,
             __('Activity Logs', 'wicket-aorm'),
             __('Logs', 'wicket-aorm'),
             self::CAPABILITY,
@@ -169,7 +250,8 @@ class MenuPage
      */
     public function renderOrgRostersPage(): void
     {
-        $table = new RosterListTable();
+        $binding = new RosterBinding();
+        $table = new RosterListTable([], null, null, $binding);
         $table->prepare_items();
 
         echo '<div class="wrap">';
@@ -177,14 +259,56 @@ class MenuPage
         $notices = new AdminNotices();
         $notices->render(); // AORM-13.5: notices for rosters with sync failures.
         $notices->renderCascadeStrategyNotice(); // Informational notice when the ORM's cascade strategy is active.
+        $binding->renderNotice();
         echo '<hr class="wp-header-end" />';
         echo '<form method="get">';
         echo '<input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '" />';
         $table->search_box(esc_html__('Search Organizations', 'wicket-aorm'), 'aorm-roster-search');
         $table->display();
         echo '</form>';
+        $this->renderBindingForm();
         echo '</div>';
         $this->renderRosterStatusPillStyles();
+    }
+
+    /**
+     * Hidden form + inline script that submits a row's roster-config binding.
+     *
+     * The list table sits inside a GET form for its filters, so the POST form
+     * lives outside it and the row buttons fill it through the script.
+     */
+    private function renderBindingForm(): void
+    {
+        if (! RosterBinding::accAvailable()) {
+            return;
+        }
+        ?>
+        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" id="aorm-bind-config-form" style="display:none;">
+            <input type="hidden" name="action" value="<?php echo esc_attr(RosterBinding::ACTION); ?>" />
+            <input type="hidden" name="org_uuid" value="" />
+            <input type="hidden" name="config_id" value="" />
+            <input type="hidden" name="_wpnonce" value="" />
+        </form>
+        <script>
+        document.addEventListener('click', function (event) {
+            var button = event.target.closest('.aorm-bind-config-btn');
+            if (!button) {
+                return;
+            }
+            var form = document.getElementById('aorm-bind-config-form');
+            if (!form) {
+                return;
+            }
+            var org = button.getAttribute('data-org') || '';
+            var cell = button.closest('td');
+            var select = cell ? cell.querySelector('.aorm-bind-config-select') : null;
+            form.querySelector('[name="org_uuid"]').value = org;
+            form.querySelector('[name="config_id"]').value = select ? select.value : '0';
+            form.querySelector('[name="_wpnonce"]').value = button.getAttribute('data-nonce') || '';
+            form.submit();
+        });
+        </script>
+        <?php
     }
 
     /**

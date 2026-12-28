@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WicketAORM;
 
 use WicketAORM\Admin\MenuPage;
+use WicketAORM\Admin\SettingsPage;
 use WicketAORM\Database\StagedRecordsTable;
 use WicketAORM\Services\MatchingService;
 use WicketAORM\Services\MdpClient;
@@ -141,6 +142,12 @@ class Assets
         $data = [
             'restUrl' => esc_url_raw(rest_url()),
             'nonce'   => wp_create_nonce('wp_rest'),
+            // Shared member-upload toggles (AORM settings page). The upload
+            // wizard hides a path whose toggle is off.
+            'memberUploads' => [
+                'individual' => SettingsPage::memberUploadIndividualEnabled(),
+                'bulkCsv'    => SettingsPage::memberUploadBulkCsvEnabled(),
+            ],
         ];
 
         if (str_contains($hookSuffix, MenuPage::DETAIL_SLUG)) {
