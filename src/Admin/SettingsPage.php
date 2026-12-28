@@ -1400,10 +1400,10 @@ class SettingsPage
         );
 
 
-        // Never fabricate legacy roster keys: a fresh site that only posts the
-        // upload toggles must not gain default values that look like real
-        // legacy settings to the account-centre migration. A key appears only
-        // when posted or already stored.
+        // Legacy roster keys appear only when posted or already stored. The
+        // Settings form renders the legacy fields, so saving it persists the
+        // posted legacy values (unbound-org defaults); a programmatic call
+        // that posts only the upload toggles never fabricates them.
         foreach ([
             'roster_type',
             'base_member_role',

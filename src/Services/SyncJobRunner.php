@@ -171,8 +171,8 @@ class SyncJobRunner
         if ($paused) {
             // Do not re-dispatch while paused: remaining rows stay pending
             // until the config is fixed. Close this run with a completion log
-            // so the roster leaves 'syncing' (has_failures) and the UI can
-            // exit the progress spinner and allow new uploads.
+            // so the roster leaves 'syncing' (has_failures) and the sync
+            // status endpoint reports the run as paused (is_complete).
             $progress = $table->getSyncProgress($uploadSessionId, $ids);
 
             $logger->logSyncComplete(

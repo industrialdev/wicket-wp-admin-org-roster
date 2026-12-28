@@ -271,6 +271,16 @@ class SyncService
     {
         $paused = get_transient(self::PAUSED_TRANSIENT);
         $paused = is_array($paused) ? $paused : [];
+
+        // Drop expired entries so the transient never grows without bound.
+        $now = time();
+
+        foreach ($paused as $key => $entry) {
+            if (!is_array($entry) || (int) ($entry['time'] ?? 0) < $now - self::PAUSED_TTL) {
+                unset($paused[$key]);
+            }
+        }
+
         $paused[md5($orgUuid)] = [
             'org_uuid' => $orgUuid,
             'message' => $error->get_error_message(),
@@ -318,7 +328,10 @@ class SyncService
      */
     private function notifyMemberAction(array $record, string $personUuid, string $action): void
     {
-        if ($personUuid === '') {
+        $personUuid = strtolower(trim($personUuid));
+        $orgUuid = strtolower(trim((string) ($record['org_uuid'] ?? '')));
+
+        if ($personUuid === '' || $orgUuid === '') {
             return;
         }
 
@@ -329,7 +342,7 @@ class SyncService
         }
 
         $payload = [
-            'org_uuid' => strtolower(trim((string) ($record['org_uuid'] ?? ''))),
+            'org_uuid' => $orgUuid,
             'person_uuid' => $personUuid,
             'action' => $action,
             'config_id' => isset($settings['config_id']) ? (int) $settings['config_id'] : null,
@@ -466,7 +479,11 @@ class SyncService
 
         $connectionService = $this->connectionService ?? new \WicketORM\Services\ConnectionService();
         $bound             = isset($this->settings()['config_id']) && (int) $this->settings()['config_id'] > 0;
-        $relationshipType  = (string) ($this->settings()[self::SETTINGS_KEY_RELATIONSHIP_TYPE] ?? '');
+        $relationshipType  = trim((string) ($this->settings()[self::SETTINGS_KEY_RELATIONSHIP_TYPE] ?? ''));
+
+        if ($relationshipType === '' && class_exists('\\WicketORM\\Helpers\\RelationshipHelper')) {
+            $relationshipType = (string) \WicketORM\Helpers\RelationshipHelper::get_default_relationship_type();
+        }
         // Unbound legacy sync keeps the legacy MDP call pattern (no extra
         // lookup); bound configs check the active connection first so
         // member_added fires only when a connection is created.
@@ -686,13 +703,15 @@ class SyncService
         $removed   = !is_wp_error($endResult)
             && (int) (is_array($endResult) ? ($endResult['count'] ?? 0) : 0) > 0;
 
-        // ── AORM-9.16: revoke config security roles scoped to roster org ─────
-
-        $this->revokeConfigSecurityRoles($personUuid, $orgUuid);
-
+        // Notify before role revocation: a role-write failure on retry must
+        // not lose member_removed (attempt 2 sees nothing left to end).
         if ($removed) {
             $this->notifyMemberAction($record, $personUuid, 'member_removed');
         }
+
+        // ── AORM-9.16: revoke config security roles scoped to roster org ─────
+
+        $this->revokeConfigSecurityRoles($personUuid, $orgUuid);
     }
 
     // ── Direct Assignment path (Phase 2) ─────────────────────────────────
@@ -763,10 +782,13 @@ class SyncService
         if ($bound) {
             $created = $this->ensureActiveMembershipAssignment($personUuid, $membershipUuid);
         } else {
-            // Legacy unbound path: create the assignment exactly as before.
+            // Legacy unbound path: create the assignment exactly as before,
+            // but only report member_added when a write was actually possible.
             $mdpClient = $this->mdpClient ?? new MdpClient();
+            $canWrite = $personUuid !== '' && $membershipUuid !== ''
+                && (!method_exists($mdpClient, 'createPersonMembershipAssignment') || function_exists('wicket_api_client'));
             $mdpClient->createPersonMembershipAssignment($personUuid, $membershipUuid);
-            $created = true;
+            $created = $canWrite;
         }
 
         if ($created) {
@@ -1058,13 +1080,13 @@ class SyncService
             && empty($endResult['errors'])
             && !empty($endResult['ended']);
 
-        // ── AORM-9.25: revoke config security roles scoped to roster org ─────
-
-        $this->revokeConfigSecurityRoles($personUuid, $orgUuid);
-
         if ($removed && $orgUuid !== '') {
             $this->notifyMemberAction($record, $personUuid, 'member_removed');
         }
+
+        // ── AORM-9.25: revoke config security roles scoped to roster org ─────
+
+        $this->revokeConfigSecurityRoles($personUuid, $orgUuid);
     }
 
     // ── Shared helpers ────────────────────────────────────────────────────────
@@ -1490,7 +1512,11 @@ class SyncService
 
         try {
             $existing = $connectionService->getActivePersonOrganizationConnections($personUuid, $rosterOrgUuid);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            if (function_exists('Wicket') && class_exists('\\WicketWP\\Log')) {
+                \Wicket()->log()->warning('hasActiveRosterConnection lookup failed: ' . $e->getMessage(), ['source' => 'wicket-aorm']);
+            }
+
             return true;
         }
 
@@ -1513,8 +1539,9 @@ class SyncService
 
             // JSON:API connection rows carry the type under attributes.type.
             $type = (string) ($connection['attributes']['type'] ?? $connection['type'] ?? $connection['connection_type'] ?? '');
+            $normalize = static fn (string $value): string => strtolower(str_replace([' ', '-'], '_', trim($value)));
 
-            if ($type === '' || $type === $relationshipType) {
+            if ($type === '' || $normalize($type) === $normalize($relationshipType)) {
                 return true;
             }
         }

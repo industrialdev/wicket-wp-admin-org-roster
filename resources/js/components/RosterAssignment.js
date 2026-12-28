@@ -246,7 +246,12 @@ export default function RosterAssignment( {
 				const removedCount = response?.removed?.length ?? 0;
 				const failedCount  = response?.failed?.length  ?? 0;
 
-				if ( failedCount > 0 && removedCount === 0 ) {
+				if ( response?.paused && response?.message ) {
+					setActionNotice( {
+						status:  'error',
+						message: response.message,
+					} );
+				} else if ( failedCount > 0 && removedCount === 0 ) {
 					setActionNotice( {
 						status:  'error',
 						message: sprintf(

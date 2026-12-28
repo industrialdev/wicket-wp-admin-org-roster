@@ -59,16 +59,6 @@ final class SyncConfigResolver
      */
     public function resolve(string $orgUuid): array|WP_Error
     {
-        // A cron job can run before ACC's admin_init/rest_api_init migrator:
-        // make sure the bindings table exists so an unbound org is not paused
-        // by a missing table after an upgrade.
-        if (class_exists('\\WicketAcc\\RosterConfigs\\Migrator')) {
-            try {
-                (new \WicketAcc\RosterConfigs\Migrator())->run();
-            } catch (\Throwable) {
-                // Fall through: a real lookup failure still pauses below.
-            }
-        }
         $orgUuid = strtolower(trim($orgUuid));
 
         if ($orgUuid === '' || !$this->accSupportsForOrg()) {
@@ -78,6 +68,23 @@ final class SyncConfigResolver
         // Non-UUID org ids (legacy test fixtures) can never be bound.
         if (function_exists('wp_is_uuid') && !wp_is_uuid($orgUuid)) {
             return $this->legacySettings();
+        }
+
+        // A cron job can run before ACC's admin_init/rest_api_init migrator:
+        // make sure the bindings table exists so an unbound org is not paused
+        // by a missing table after an upgrade. Only instantiate the migrator
+        // when the stored schema version is behind (Migrator attaches hooks
+        // on construction, so this must not run per record).
+        if (
+            class_exists('\\WicketAcc\\RosterConfigs\\Migrator')
+            && function_exists('get_option')
+            && get_option(\WicketAcc\RosterConfigs\Migrator::DB_VERSION_OPTION, '') !== \WicketAcc\RosterConfigs\Migrator::DB_VERSION
+        ) {
+            try {
+                (new \WicketAcc\RosterConfigs\Migrator())->run();
+            } catch (\Throwable $e) {
+                $this->log('migrator run failed: ' . $e->getMessage());
+            }
         }
 
         $serviceClass = self::ACC_SERVICE;
@@ -158,7 +165,9 @@ final class SyncConfigResolver
 
         // Normalize the fields whose stored shape can vary.
         foreach (['email_address_type', 'phone_number_type'] as $contactKey) {
-            if (!is_string($resolved[$contactKey]) || trim($resolved[$contactKey]) === '') {
+            $resolved[$contactKey] = is_string($resolved[$contactKey]) ? trim($resolved[$contactKey]) : '';
+
+            if ($resolved[$contactKey] === '') {
                 $resolved[$contactKey] = self::DEFAULTS[$contactKey];
             }
         }

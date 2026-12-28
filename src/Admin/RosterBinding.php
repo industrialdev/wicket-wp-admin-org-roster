@@ -168,7 +168,7 @@ final class RosterBinding
                 }
             }
             if (! $found) {
-                $configs[] = ['id' => $currentId, 'name' => (string) ($bound['name'] ?? '#' . $currentId)];
+                $configs[] = ['id' => $currentId, 'name' => (string) ((isset($bound['name']) && (string) $bound['name'] !== '') ? (string) $bound['name'] : '#' . $currentId)];
             }
         }
 
@@ -234,7 +234,6 @@ final class RosterBinding
         }
 
         $this->redirectBack();
-        exit;
     }
 
     /**
@@ -257,8 +256,14 @@ final class RosterBinding
     private function redirectBack(): never
     {
         $referer = wp_get_referer();
+        $refererQuery = [];
+        $refererQueryString = is_string($referer) ? wp_parse_url($referer, PHP_URL_QUERY) : null;
 
-        if (is_string($referer) && str_contains($referer, 'page=' . MenuPage::MENU_SLUG)) {
+        if (is_string($refererQueryString)) {
+            parse_str($refererQueryString, $refererQuery);
+        }
+
+        if (is_string($referer) && ($refererQuery['page'] ?? '') === MenuPage::MENU_SLUG) {
             wp_safe_redirect($referer);
         } else {
             wp_safe_redirect(admin_url('admin.php?page=' . MenuPage::MENU_SLUG));
@@ -298,7 +303,7 @@ final class RosterBinding
         set_transient(
             self::NOTICE_TRANSIENT_PREFIX . get_current_user_id(),
             ['type' => $type, 'message' => $message],
-            5 * MINUTE_IN_SECONDS,
+            (defined('MINUTE_IN_SECONDS') ? 5 * MINUTE_IN_SECONDS : 300),
         );
     }
 

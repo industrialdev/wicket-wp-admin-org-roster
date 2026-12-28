@@ -59,7 +59,7 @@ class MenuPage
      * AdminMenu class check is the real gate (an ACC build without the class
      * never tethers, whatever its version string says). The version check
      * guards against a stale fork carrying the class name; it tracks the ACC
-     * release line that ships the ACC AdminMenu (1.15.0) and must be
+     * release line that ships the ACC AdminMenu (1.15.0). Pre-release checkouts of ACC PR #85 still report 1.14.8, so local tether testing needs the ACC release or a version override. It must be
      * raised to the ACC release that ships AdminMenu before AORM releases.
      */
     public const MIN_ACC_VERSION = '1.15.0';

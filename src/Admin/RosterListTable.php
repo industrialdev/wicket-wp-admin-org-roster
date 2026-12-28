@@ -161,7 +161,7 @@ class RosterListTable extends WP_List_Table
         parent::__construct($args);
         $this->mdpClient       = $mdpClient ?? new MdpClient();
         $this->rosterMetaTable = $rosterMetaTable ?? new RosterMetaTable();
-        $this->rosterBinding   = $rosterBinding;
+        $this->rosterBinding   = $rosterBinding ?? new RosterBinding();
     }
 
     /**
@@ -551,8 +551,22 @@ class RosterListTable extends WP_List_Table
         }
 
         $configs = $binding->publishedConfigs();
+        $boundName = '';
+
+        foreach ($configs as $config) {
+            if ((int) ($config['id'] ?? 0) === (int) $configId) {
+                $boundName = (string) ($config['name'] ?? '');
+                break;
+            }
+        }
+
+        if ($boundName === '' && $configId !== null && $configId > 0) {
+            $boundRow = $binding->bindingForOrg($orgUuid);
+            $boundName = is_array($boundRow) ? (string) ($boundRow['name'] ?? '') : '';
+        }
+
         $bound = $configId !== null && $configId > 0
-            ? ['config_id' => $configId, 'name' => (string) ($configs[$configId] ?? '')]
+            ? ['config_id' => $configId, 'name' => $boundName]
             : null;
 
         ob_start();
